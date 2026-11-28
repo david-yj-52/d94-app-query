@@ -9,6 +9,12 @@
 - 운영에서는 반드시 `cira.git.encryption-key`를 설정합니다(미설정 시 키가 평문 저장). 나중에 설정하면 이미 저장된 키를 복호화할 수 없으므로 사용자가 키를 다시 등록해야 합니다.
 - 관련 마이그레이션: `V550__study_reading_aids.sql`.
 
+## API 변경 → MCP 도구 반영 (필수)
+
+- CIRA·DOCS 컨트롤러(`interfaces/controller/{cira,docs}`)의 엔드포인트·요청 DTO 필드·쿼리 파라미터를 추가·변경·삭제하면 **d94-mcp 도구도 같은 작업으로 맞춘다** → `../d94-mcp/docs/api-sync.md`.
+- 확인: `cd ../d94-mcp && python3 scripts/api_coverage.py` (MCP 미반영 0개). 일부러 도구로 안 만드는 API(삭제·관리·화면 전용)는 `scripts/api_coverage_ignore.txt` 에 이유 묶음으로.
+- MCP 반영은 d94-mcp `deploy` push(GHCR) 후 delap `~/data/app/mcp` 에서 `docker compose pull && up -d` 까지.
+
 ## 프로젝트 개요
 
 | 항목              | 내용                                                               |
