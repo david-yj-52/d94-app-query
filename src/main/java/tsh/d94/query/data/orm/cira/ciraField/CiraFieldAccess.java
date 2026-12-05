@@ -25,7 +25,9 @@ import lombok.RequiredArgsConstructor;
 public class CiraFieldAccess {
 
 	/** statusesJson null = 기본 4단계 (V670) */
-	public record ProjectType(String id, String typeNm, String descr, int sortOrd, String boardType, String statusesJson) {}
+	public record ProjectType(String id, String typeNm, String descr, int sortOrd, String boardType, String statusesJson,
+		int presetVer) {}
+
 
 	public record TypeField(String fieldKey, boolean defaultVisible) {}
 
@@ -48,8 +50,9 @@ public class CiraFieldAccess {
 	// ── 프로젝트 타입 ─────────────────────────────
 
 	public List<ProjectType> types(String tenant) {
-		return jdbc.query("select OBJ_ID, TYPE_NM, DESCR, SORT_ORD, BOARD_TYPE, STATUSES::text from SN_CIRA_PROJECT_TYPE where TENANT=? order by SORT_ORD, TYPE_NM",
-			(r, n) -> new ProjectType(r.getString(1), r.getString(2), r.getString(3), r.getInt(4), r.getString(5), r.getString(6)), tenant);
+		return jdbc.query("select OBJ_ID, TYPE_NM, DESCR, SORT_ORD, BOARD_TYPE, STATUSES::text, PRESET_VER from SN_CIRA_PROJECT_TYPE where TENANT=? order by SORT_ORD, TYPE_NM",
+			(r, n) -> new ProjectType(r.getString(1), r.getString(2), r.getString(3), r.getInt(4), r.getString(5), r.getString(6),
+				r.getInt(7)), tenant);
 	}
 
 	public ProjectType type(String tenant, String id) {
@@ -79,6 +82,11 @@ public class CiraFieldAccess {
 			boardType, statusesJson, id);
 	}
 
+	/** 상태·보드 유형·필드 세트가 바뀌었다 (V680) — 공간은 이 값으로 업데이트를 감지한다 */
+	public void bumpPresetVer(String id) {
+		jdbc.update("update SN_CIRA_PROJECT_TYPE set PRESET_VER=PRESET_VER+1, MODIFIED_AT=now() where OBJ_ID=?", id);
+	}
+
 	/** 이 프리셋으로 만든 작업 공간 수 (참고용 — 만든 뒤에는 연결이 없다) */
 	public int spacesUsingPreset(String id) {
 		return jdbc.queryForObject("""
@@ -86,8 +94,8 @@ public class CiraFieldAccess {
 			where s.PRESET_TYPE_ID=? and p.DELETED_AT is null""", Integer.class, id);
 	}
 
+	/** 공간 PRESET_TYPE_ID 는 남긴다 — 화면에 "원본 프리셋 삭제됨" 을 보여 준다 (V680, FK 없음) */
 	public void deleteType(String id) {
-		jdbc.update("update SN_CIRA_SPACE set PRESET_TYPE_ID=null where PRESET_TYPE_ID=?", id);
 		jdbc.update("delete from SN_CIRA_PROJECT_TYPE where OBJ_ID=?", id);
 	}
 

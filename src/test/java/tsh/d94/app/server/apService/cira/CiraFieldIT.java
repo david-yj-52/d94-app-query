@@ -303,7 +303,8 @@ class CiraFieldIT {
 
 		fields.deleteType(type.id()); // 이 프리셋으로 만든 공간이 있어도 지울 수 있다
 		assertThat(keys(fields.projectFields(fresh.getId()))).isEqualTo(freshKeys);
-		assertThat(jdbc.queryForObject("select count(*) from SN_CIRA_SPACE where PRESET_TYPE_ID=?", Integer.class, type.id())).isZero();
+		// 공간은 지워진 프리셋 ID 를 그대로 가리킨다 → SpaceDto.presetName = "원본 프리셋 삭제됨" (V680)
+		assertThat(jdbc.queryForObject("select count(*) from SN_CIRA_SPACE where PRESET_TYPE_ID=?", Integer.class, type.id())).isPositive();
 	}
 
 	private List<String> titles(Sort sort) {

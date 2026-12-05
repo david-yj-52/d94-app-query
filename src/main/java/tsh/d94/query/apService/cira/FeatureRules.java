@@ -55,6 +55,14 @@ public final class FeatureRules {
 		}
 	}
 
+	/**
+	 * 공간 이슈(Task·UNIT Feature)가 COMMON Feature 에 연결되면 그 공간이 COMMON Feature 에 참여한다 (V680 자동 매핑).
+	 * 매핑 안 된 팀이 연결해도 거절하지 않는다 — 연결이 곧 참여 선언.
+	 */
+	static boolean joinsCommon(String targetScope, String spaceId) {
+		return COMMON.equals(targetScope) && spaceId != null;
+	}
+
 	/** COMMON 먼저, 그다음 정렬 키(보통 생성 순) */
 	static <T> Comparator<T> commonFirst(java.util.function.Function<T, String> scopeOf, Comparator<T> then) {
 		return Comparator.<T, Integer>comparing(t -> COMMON.equals(scopeOf.apply(t)) ? 0 : 1).thenComparing(then);

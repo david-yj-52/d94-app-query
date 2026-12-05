@@ -73,6 +73,12 @@ public class SpaceController {
 		return ApiResponse.ok(spaceService.update(spaceId, req));
 	}
 
+	/** 원본 프리셋에 새로 생긴 상태·필드만 받는다 (공간 관리자, V680) */
+	@PostMapping("/spaces/{spaceId}/sync-preset")
+	public ApiResponse<tsh.d94.app.server.apService.cira.dto.SpaceDto.PresetSyncResult> syncPreset(@PathVariable String spaceId) {
+		return ApiResponse.ok(spaceService.syncPreset(spaceId));
+	}
+
 	@DeleteMapping("/spaces/{spaceId}")
 	public ApiResponse<Void> delete(@PathVariable String spaceId) {
 		spaceService.delete(spaceId);

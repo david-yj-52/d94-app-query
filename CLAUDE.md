@@ -9,6 +9,12 @@
 - 운영에서는 반드시 `cira.git.encryption-key`를 설정합니다(미설정 시 키가 평문 저장). 나중에 설정하면 이미 저장된 키를 복호화할 수 없으므로 사용자가 키를 다시 등록해야 합니다.
 - 관련 마이그레이션: `V550__study_reading_aids.sql`.
 
+## API 변경 → MCP 도구 반영 (필수)
+
+- CIRA·DOCS 컨트롤러(`interfaces/controller/{cira,docs}`)의 엔드포인트·요청 DTO 필드·쿼리 파라미터를 추가·변경·삭제하면 **d94-mcp 도구도 같은 작업으로 맞춘다** → `../d94-mcp/docs/api-sync.md`.
+- 확인: `cd ../d94-mcp && python3 scripts/api_coverage.py` (MCP 미반영 0개). 일부러 도구로 안 만드는 API(삭제·관리·화면 전용)는 `scripts/api_coverage_ignore.txt` 에 이유 묶음으로.
+- MCP 반영은 d94-mcp `deploy` push(GHCR) 후 delap `~/data/app/mcp` 에서 `docker compose pull && up -d` 까지.
+
 ## 프로젝트 개요
 
 | 항목              | 내용                                                               |
@@ -150,7 +156,7 @@ sequenceDiagram
 | `MessageOutboundController`     | `/util/message-outbound` | 메시지 수동 발행 유틸 |
 | `AuthController`                | `/api/v1/auth`           | lib-core `BaseAuthController`(register·login·refresh·logout) + `GET /public-key`. login·register 본문은 암호화 봉투 `{enc}` 만 받음 (아래 "자격 증명 암호화") |
 | `StudyController`               | `/api/v1/study`          | PDF 학습 뷰어 — 분할 업로드(`documents/uploads`, 조각 768KB), 문서·목차·페이지·그림, 단어장(`terms`), 마킹·노트(`annotations`). 아래 "PDF 학습 뷰어" |
-| `DocsController`                | `/api/v1/docs`           | Docs 다중 vault(`GET /vaults`, 목록·Task·titles 에 `vaultId`, 생략·`ALL`=통합 뷰) — 폴더·노트 CRUD·이동, 목록 필터·titles·by-title, 버전·백링크, 진화(derive·kind·lineage), 그래프(`GET /graph?vaultId=&noteId=&depth=`), Task, RAG 지식화·검색. 아래 "Docs" |
+| `DocsController`                | `/api/v1/docs`           | Docs 다중 vault(`GET /vaults`, 목록·Task·titles 에 `vaultId`, 생략·`ALL`=통합 뷰) — 폴더·노트 CRUD·이동, 목록 필터·titles·by-title, 버전·백링크, 진화(derive·kind·lineage), 그래프(`GET /graph?vaultId=&noteId=&depth=`), Task(`tasks`, 상태 변경·노트 승격), RAG 지식화·검색. 아래 "Docs" |
 | `LifeMetricController`          | `/api/v1/life-metric`    | Life Metric(삶의 수치화) — 템플릿, 지표 CRUD, 기준값(`inputs`), 시계열 로그(`logs`), 평가(`evaluate`), 저장 전 미리보기(`preview`). 아래 "Life Metric" |
 | `InterfaceTestController`       | `/api/v1/interface-tests` | 인터페이스(통신) 테스트 CRUD — GET·HEAD·POST(201)·PUT·PATCH·DELETE(204) |
 | `GlobalExceptionHandler`        | —                        | 전역 예외 처리        |
@@ -220,6 +226,8 @@ sequenceDiagram
 - Task 설명 단일 원본: 설명은 Docs 메인 노트에만. 생성 시 `content` → 메인 노트 본문 후 `SN_CIRA_ISSUE.CONTENT` 비움, 수정 시 `IssueContentChangedEvent` → 노트 본문(frontmatter·`## 진행 경과` 사이)만 교체, `GET /issues/{id}` 는 `CiraDocsService.attachMain` 으로 설명(`description`)·`mainNoteId` 를 채우고 옛 CONTENT 만 있는 Task 는 그때 노트로 이관. Team vault 노트 승격은 그 노트 자체가 MAIN. Ayaan `issueByKey` 도 메인 노트 설명. CQL `text ~` 는 제목 + 옛 CONTENT 만(메인 노트 본문 검색 미구현).
 - 산출물 규칙(`SN_CIRA_DOC_RULE`): 전사(`PROJECT_ID` null, 총괄 ADMIN) → `POST /projects/{id}/doc-rules/import` 로 프로젝트 공통 잠금 복사(`LOCKED_YN='Y'`, `SOURCE_RULE_ID`) → 공간 규칙(`SPACE_ID`). 저장은 범위·타입의 잠기지 않은 슬롯만 교체, 잠금·상위 규칙과 같은 폴더 이름 거절. Task 에 적용 = 프로젝트 공통 + 그 공간.
 - (V670) 프리셋은 기본 워크플로를 가진다: `SN_CIRA_PROJECT_TYPE.STATUSES`(jsonb `[{name, category}]`, null = 기본 4단계)·`BOARD_TYPE`(KANBAN|SCRUM). `SaveType(typeNm, descr, boardType, statuses)` — null 은 그대로. 첫 상태 TODO·DONE 하나 이상·2~10개·이름 중복 금지. 공간 생성 시 상태 복사, 전이는 이웃 앞뒤 + 처음 → 마지막(빈 공간 = 3단계 + 칸반). 공간 이름·키 중복, 기본 공간·Task 남은 공간 삭제는 409(`ResponseStatusException`, 사유 메시지).
+- (V680) 프리셋 선택적 반영: `SN_CIRA_PROJECT_TYPE.PRESET_VER`(상태·보드 유형·필드 세트가 실제로 바뀔 때 +1), 공간 `APPLIED_PRESET_VER`·`APPLIED_PRESET_KEYS`(반영 당시 `status:이름`·`field:키` JSON 문자열). `Space` 응답에 `presetName`(ID 조인, 삭제 시 "원본 프리셋 삭제됨" — 프리셋 삭제 시 공간 `PRESET_TYPE_ID` 를 더는 비우지 않음)·`presetVersion`·`appliedPresetVersion`·`hasPresetUpdate`. `POST /spaces/{id}/sync-preset`(공간 관리자): 지금 프리셋 − 반영 당시 키 − 공간에 있는 것만 추가(공간이 지운 항목은 안 되살림), 새 상태는 프리셋 순서상 앞 상태 ↔ 새 상태 전이 + 공간 보드 컬럼.
+- (V680) 공통 Feature ↔ 팀: `SN_CIRA_FEATURE_SPACE`(`SnCiraFeatureSpaceAccess`, JDBC). Feature 생성 `spaceIds`(COMMON 만), 공간 이슈가 COMMON 에 연결되면 자동 참여(`FeatureRules.joinsCommon`), `PUT /projects/{id}/features/{featureId}/spaces`(넣고 빼는 공간마다 관리자). `GET /features?spaceId=` 는 참여한 COMMON 만, `FeatureNode.spaceIds`. `GET /projects/{id}/overview`(`DashboardService.getProjectOverview`): spaces·최상위 features·cells(`featureId` null = 미지정, UNIT 아래 Task 는 상위 COMMON 으로 합산). 테스트 `CiraFeatureSpaceIT`.
 - 미구현(위임): 공간 간 Task 이동, 대시보드·CQL·스프린트의 공간 필터.
 - 테스트: `FeatureRulesTest`, `CiraSpaceMigrationIT`(V650 재실행 백필), `CiraSpaceFlowIT`(공간·Feature·Docs 단일 원본·산출물 3단계).
 

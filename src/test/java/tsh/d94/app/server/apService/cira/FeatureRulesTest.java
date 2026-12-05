@@ -35,6 +35,13 @@ class FeatureRulesTest {
 	}
 
 	@Test
+	void joinsCommon_onlySpaceIssueLinkingCommon() {
+		assertThat(FeatureRules.joinsCommon("COMMON", "hw")).isTrue();
+		assertThat(FeatureRules.joinsCommon("UNIT", "hw")).isFalse();
+		assertThat(FeatureRules.joinsCommon("COMMON", null)).isFalse();
+	}
+
+	@Test
 	void commonFirst_evenIfCreatedLater() {
 		record F(String scope, int created) {}
 		List<F> list = new ArrayList<>(List.of(new F("UNIT", 1), new F("COMMON", 3), new F("UNIT", 2), new F("COMMON", 4)));

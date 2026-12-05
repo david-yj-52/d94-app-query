@@ -44,6 +44,14 @@ public class SnCiraSpaceModel extends BaseModel {
 	@Column(name = "SORT_ORD", nullable = false)
 	private Short sortOrd;
 
+	/** 마지막으로 반영한 프리셋 버전 (V680). null = 빈 공간 */
+	@Column(name = "APPLIED_PRESET_VER")
+	private Integer appliedPresetVer;
+
+	/** 그때의 프리셋 항목 키 JSON 배열 ["status:To Do", "field:sys:priority"] — sync 때 공간이 지운 항목을 되살리지 않는다 */
+	@Column(name = "APPLIED_PRESET_KEYS", columnDefinition = "TEXT")
+	private String appliedPresetKeys;
+
 	public boolean isDefault() {
 		return "Y".equals(isDefaultYn);
 	}
