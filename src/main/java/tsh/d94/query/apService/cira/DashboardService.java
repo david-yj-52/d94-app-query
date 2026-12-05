@@ -57,6 +57,34 @@ public class DashboardService {
 	private final SnCiraSprintMetricsAccess sprintMetricsAccess;
 	private final GsUserAccess userAccess;
 	private final IssueService issueService;
+	private final SpaceService spaceService;
+	private final tsh.d94.app.server.data.orm.cira.ciraFeatureSpace.SnCiraFeatureSpaceAccess featureSpaceAccess;
+
+	/** featureId null = Feature 미지정 행. UNIT Feature 아래 Task 는 상위 COMMON 행으로 합산 */
+	public record OverviewCell(String featureId, String spaceId, long todoCount, long inProgressCount, long doneCount,
+		long totalCount) {
+	}
+
+	/** features = 최상위 Feature(COMMON + 공통에 안 묶인 UNIT, spaceIds = 매핑) */
+	public record ProjectOverview(List<tsh.d94.app.server.apService.cira.dto.SpaceDto.Space> spaces,
+		List<IssueService.FeatureNode> features, List<OverviewCell> cells) {
+	}
+
+	/** 프로젝트 종합 뷰 — Feature × 작업 공간(팀) 매트릭스 (설계 3.3, V680) */
+	@Transactional(readOnly = true)
+	public ProjectOverview getProjectOverview(String projectId) {
+		record Key(String featureId, String spaceId) {}
+		java.util.Map<Key, long[]> acc = new java.util.LinkedHashMap<>(); // todo, inProgress, done
+		for (var c : featureSpaceAccess.overviewCells(projectId)) {
+			long[] v = acc.computeIfAbsent(new Key(c.featureId(), c.spaceId()), k -> new long[3]);
+			v["DONE".equals(c.category()) ? 2 : "IN_PROGRESS".equals(c.category()) ? 1 : 0] += c.count();
+		}
+		List<OverviewCell> cells = acc.entrySet().stream().map(e -> {
+			long[] v = e.getValue();
+			return new OverviewCell(e.getKey().featureId(), e.getKey().spaceId(), v[0], v[1], v[2], v[0] + v[1] + v[2]);
+		}).toList();
+		return new ProjectOverview(spaceService.list(projectId), issueService.getFeatureTree(projectId, null), cells);
+	}
 
 	@Cacheable(value = "burndown", key = "#sprintId")
 	@Transactional(readOnly = true)

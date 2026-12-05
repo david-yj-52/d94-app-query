@@ -26,6 +26,8 @@ public class CreateIssueRequest {
 	private String featureScope;
 	/** 연결할 Feature (Task → COMMON/UNIT Feature, UNIT Feature → COMMON Feature) */
 	private String featureId;
+	/** COMMON Feature 만: 처음부터 참여할 작업 공간(팀)들 (V680 SN_CIRA_FEATURE_SPACE) */
+	private List<String> spaceIds;
 	private String statusId;
 	private String priority;
 	private BigDecimal storyPnt;

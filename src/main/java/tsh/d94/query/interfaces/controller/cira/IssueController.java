@@ -93,6 +93,16 @@ public class IssueController {
 		return ApiResponse.ok(issueService.getFeatureTree(projectId, spaceId));
 	}
 
+	/** 공통 Feature 에 참여하는 작업 공간(팀) 교체 — 넣고 빼는 공간의 관리자 또는 프로젝트 ADMIN (V680) */
+	@PutMapping("/projects/{projectId}/features/{featureId}/spaces")
+	public ApiResponse<List<String>> replaceFeatureSpaces(@PathVariable String projectId, @PathVariable String featureId,
+		@RequestBody FeatureSpacesRequest req) {
+		return ApiResponse.ok(issueService.replaceFeatureSpaces(projectId, featureId, req.spaceIds()));
+	}
+
+	public record FeatureSpacesRequest(List<String> spaceIds) {
+	}
+
 	/** 이슈 생성 화면의 유형 선택용 (전역 목록) */
 	@GetMapping("/issue-types")
 	public ApiResponse<List<IssueTypeResponse>> getIssueTypes() {

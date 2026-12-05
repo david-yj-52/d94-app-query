@@ -54,6 +54,11 @@ public class DashboardController {
 		return ApiResponse.ok(dashboardService.getUserDashboard());
 	}
 
+	@GetMapping("/projects/{projectId}/overview")
+	public ApiResponse<DashboardService.ProjectOverview> getProjectOverview(@PathVariable String projectId) {
+		return ApiResponse.ok(dashboardService.getProjectOverview(projectId));
+	}
+
 	@GetMapping("/projects/{projectId}/stats")
 	public ApiResponse<ProjectStatsResponse> getProjectStats(@PathVariable String projectId) {
 		return ApiResponse.ok(dashboardService.getProjectStats(projectId));

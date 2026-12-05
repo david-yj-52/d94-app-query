@@ -150,7 +150,7 @@ class CiraSpaceFlowIT {
 		assertThat(tree).extracting(n -> n.feature().getTitle()).containsExactly("원격 펌프 제어 자동화", "ESP32 릴레이 회로");
 		assertThat(tree.get(0).children()).extracting(n -> n.feature().getTitle()).containsExactly("MQTT 제어 API");
 		assertThat(tree.get(1).taskCount()).isEqualTo(1);
-		// 공간 필터: 공통은 항상, 단위는 그 공간 것만
+		// 공간 필터: 공통은 그 공간이 참여한 것(sw 단위 Feature 연결로 자동 참여), 단위는 그 공간 것만 (V680)
 		assertThat(issues.getFeatureTree(project.getId(), sw.id())).extracting(n -> n.feature().getTitle())
 			.containsExactly("원격 펌프 제어 자동화");
 	}
