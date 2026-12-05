@@ -47,4 +47,20 @@ public class SnApiTokenModel extends BaseModel {
 
 	@Column(name = "REVOKED_AT")
 	private LocalDateTime revokedAt;
+
+	/** OAuth 토큰만 — 공백 구분 스코프. NULL 이면 SERVICE_CD/ACCESS_CD 로 판정 */
+	@Column(name = "SCOPES", length = 255)
+	private String scopes;
+
+	@Column(name = "CLIENT_ID", length = 100)
+	private String clientId;
+
+	@Column(name = "FAMILY_ID", length = 100)
+	private String familyId;
+
+	@Column(name = "REFRESH_TOKEN_HASH", length = 64, columnDefinition = "CHAR(64)")
+	private String refreshTokenHash;
+
+	@Column(name = "REFRESH_EXPIRES_AT")
+	private LocalDateTime refreshExpiresAt;
 }

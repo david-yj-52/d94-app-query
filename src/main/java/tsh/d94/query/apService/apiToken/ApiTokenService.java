@@ -92,14 +92,16 @@ public class ApiTokenService {
 
 	/** 폐기하지 않은 토큰(만료 포함 — 화면에서 만료 표시) */
 	public List<TokenView> list(String tenant, String owner) {
-		return tokens.findActiveOfOwner(tenant, owner).stream().map(ApiTokenService::view).toList();
+		return tokens.findActiveOfOwner(tenant, owner).stream()
+			.filter(t -> t.getClientId() == null) // OAuth 토큰은 "연결된 AI 앱"에서 관리
+			.map(ApiTokenService::view).toList();
 	}
 
 	/** 남의 토큰·없는 토큰은 404 */
 	@Transactional
 	public void revoke(String tenant, String owner, String id) {
 		SnApiTokenModel token = tokens.findOwned(id, tenant, owner)
-			.filter(t -> t.getRevokedAt() == null)
+			.filter(t -> t.getRevokedAt() == null && t.getClientId() == null)
 			.orElseThrow(() -> new EntityNotFoundException("토큰을 찾을 수 없습니다."));
 		token.setRevokedAt(LocalDateTime.now());
 		token.setPrevEvntNm(token.getEvtNm());
@@ -141,6 +143,9 @@ public class ApiTokenService {
 		if (!ownerUsable) {
 			return new Denied(401, "API_TOKEN_INVALID", "유효하지 않은 API 토큰입니다.");
 		}
+		if (token.getScopes() != null) {
+			return authenticateScoped(token, method, path, now);
+		}
 		ApiTokenScope scope;
 		try {
 			scope = ApiTokenScope.of(token.getServiceCd());
@@ -166,6 +171,25 @@ public class ApiTokenService {
 			token.getTokenPrefix());
 	}
 
+	/** OAuth 토큰: 경로의 서비스에 대해 {service}:read / {service}:write 스코프로 판정 */
+	private AuthResult authenticateScoped(SnApiTokenModel token, String method, String path, LocalDateTime now) {
+		ApiTokenScope target = ApiTokenScope.ownerOf(path);
+		Set<String> scopes = Set.of(token.getScopes().split(" "));
+		boolean write = target != null && scopes.contains(target.code() + ":write");
+		if (target == null || !write && !scopes.contains(target.code() + ":read")) {
+			return new Denied(403, "API_TOKEN_SCOPE", "이 토큰으로 호출할 수 없는 API 입니다.");
+		}
+		if (!serviceEnabled(token.getTenant(), target)) {
+			return new Denied(403, "API_TOKEN_SERVICE_DISABLED", "관리자가 이 서비스의 API 토큰 사용을 막았습니다.");
+		}
+		if (!write && !"GET".equals(method) && !"HEAD".equals(method)) {
+			return new Denied(403, "API_TOKEN_READ_ONLY", "읽기 전용 토큰입니다.");
+		}
+		tokens.touchLastUsed(token.getObjId(), now);
+		return new Authenticated(userDetailsService.loadUserByUsername(token.getOwnerId()), token.getTenant(),
+			token.getTokenPrefix());
+	}
+
 	private boolean serviceEnabled(String tenant, ApiTokenScope scope) {
 		return enabled(settings.getGroup(tenant, SETTING_PREFIX), scope);
 	}
@@ -180,7 +204,7 @@ public class ApiTokenService {
 		return ApiTokenScope.TOKEN_PREFIX + scope.code() + "_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 	}
 
-	static String sha256(String raw) {
+	public static String sha256(String raw) {
 		try {
 			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8)));
 		} catch (NoSuchAlgorithmException e) {

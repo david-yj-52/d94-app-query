@@ -35,7 +35,7 @@ public class SnApiTokenAccess extends AbstractCrudService<SnApiTokenModel, Strin
 	}
 
 	public long countUsableOfOwner(String tenant, String ownerId, LocalDateTime now) {
-		return repo.countByTenantAndOwnerIdAndRevokedAtIsNullAndExpiresAtAfter(tenant, ownerId, now);
+		return repo.countByTenantAndOwnerIdAndRevokedAtIsNullAndExpiresAtAfterAndClientIdIsNull(tenant, ownerId, now);
 	}
 
 	@Transactional

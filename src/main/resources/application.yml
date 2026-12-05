@@ -125,6 +125,17 @@ application:
       private-key: ${AUTH_CREDENTIAL_PRIVATE_KEY:}
       max-age-seconds: ${AUTH_CREDENTIAL_MAX_AGE_SECONDS:300}
       allow-plaintext: ${AUTH_CREDENTIAL_ALLOW_PLAINTEXT:false}
+  # 외부 AI 용 OAuth 2.1 인가 서버 + 소셜 로그인 (DOCS 설계 rev.3)
+  oauth:
+    issuer: ${OAUTH_ISSUER:https://api.tongsung.site}
+    authorize-url: ${OAUTH_AUTHORIZE_URL:https://service.tongsung.site/oauth/authorize}
+    # d94-web(Vercel) 과 같은 값. 비면 소셜 로그인 비활성(503)
+    bridge-secret: ${OAUTH_BRIDGE_SECRET:}
+    # Server UMD 의 API 토큰 allowlist (AP-02 Redis). d94-umd-local 과 같은 값. 비면 즉시 반영 안 함
+    allowlist-redis:
+      host: ${UMD_REDIS_HOST:}
+      port: ${UMD_REDIS_PORT:6379}
+      password: ${UMD_REDIS_PASSWORD:}
   messaging:
     credential:
       solace: ${SOLACE_SEMP_CREDENTIAL:}

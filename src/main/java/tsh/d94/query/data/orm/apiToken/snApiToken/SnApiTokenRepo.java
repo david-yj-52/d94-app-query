@@ -20,7 +20,14 @@ public interface SnApiTokenRepo extends BaseJpaRepository<SnApiTokenModel, Strin
 
 	List<SnApiTokenModel> findByTenantAndOwnerIdAndRevokedAtIsNullOrderByCreatedAtDesc(String tenant, String ownerId);
 
-	long countByTenantAndOwnerIdAndRevokedAtIsNullAndExpiresAtAfter(String tenant, String ownerId, LocalDateTime now);
+	long countByTenantAndOwnerIdAndRevokedAtIsNullAndExpiresAtAfterAndClientIdIsNull(String tenant, String ownerId, LocalDateTime now);
+
+	Optional<SnApiTokenModel> findByRefreshTokenHash(String refreshTokenHash);
+
+	List<SnApiTokenModel> findByFamilyIdAndRevokedAtIsNull(String familyId);
+
+	/** 연결된 AI 앱 목록용: 소유자의 살아 있는 OAuth 토큰 */
+	List<SnApiTokenModel> findByOwnerIdAndClientIdIsNotNullAndRevokedAtIsNullOrderByCreatedAtDesc(String ownerId);
 
 	/** 마지막 사용 시각이 since 보다 오래됐을 때만 갱신 — 요청마다 UPDATE 하지 않으려고 */
 	@Modifying
