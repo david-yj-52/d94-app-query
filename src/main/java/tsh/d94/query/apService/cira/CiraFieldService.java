@@ -153,6 +153,9 @@ public class CiraFieldService {
 			}
 			rows.add(new CiraFieldAccess.TypeField(key, f.defaultVisible()));
 		}
+		if (!rows.equals(access.typeSet(id))) {
+			access.bumpPresetVer(id);
+		}
 		access.replaceTypeFields(id, rows);
 		return type(id);
 	}
@@ -314,26 +317,59 @@ public class CiraFieldService {
 	 */
 	@Transactional
 	public void copyPresetFields(String projectId, String spaceId, String typeId) {
-		List<CiraFieldAccess.TypeField> rows = new ArrayList<>();
-		if (typeId != null) {
-			Map<String, CustomField> typeCfs = access.typeFields(tenant(), typeId).stream()
-				.collect(Collectors.toMap(CustomField::id, Function.identity()));
-			Map<String, String> copied = new HashMap<>(); // 원본 id → 이 프로젝트의 복사본 키
-			access.projectCustomFields(tenant(), projectId).stream().filter(cf -> cf.sourceFieldId() != null)
-				.forEach(cf -> copied.putIfAbsent(cf.sourceFieldId(), "cf:" + cf.id()));
-			for (CiraFieldAccess.TypeField tf : access.typeSet(typeId)) {
-				String key = tf.fieldKey();
-				if (key.startsWith("cf:")) {
-					CustomField src = typeCfs.get(key.substring(3));
-					if (src == null) {
-						continue;
-					}
-					key = copied.computeIfAbsent(src.id(), x -> copyField(src, projectId, null).fieldKey());
-				}
-				rows.add(new CiraFieldAccess.TypeField(key, tf.defaultVisible()));
-			}
+		access.replaceSpaceFields(projectId, spaceId, typeId == null ? List.of() : presetRows(projectId, typeId, Set.of()));
+	}
+
+	/**
+	 * 프리셋 세트 중 skipKeys(반영 당시 프리셋 키)에 없고 공간에도 없는 필드만 공간 세트 끝에 붙인다 (sync-preset, V680).
+	 * 공간에 원본 키(cf:타입필드)가 그대로 있는 V650 이전 공간도 "이미 있음"으로 본다. 붙인 수를 돌려준다.
+	 */
+	@Transactional
+	public int appendPresetFields(String projectId, String spaceId, String typeId, Set<String> skipKeys) {
+		List<CiraFieldAccess.TypeField> cur = new ArrayList<>(access.spaceFields(spaceId));
+		Set<String> have = cur.stream().map(CiraFieldAccess.TypeField::fieldKey).collect(Collectors.toSet());
+		Set<String> skip = new HashSet<>(skipKeys);
+		skip.addAll(have);
+		List<CiraFieldAccess.TypeField> add = presetRows(projectId, typeId, skip).stream()
+			.filter(r -> !have.contains(r.fieldKey())).toList();
+		if (!add.isEmpty()) {
+			cur.addAll(add);
+			access.replaceSpaceFields(projectId, spaceId, cur);
 		}
-		access.replaceSpaceFields(projectId, spaceId, rows);
+		return add.size();
+	}
+
+	/** 프리셋 세트 → 이 프로젝트의 공간 세트 행 (타입 cf 는 복사본 키). skipKeys 에 있는 원본 키는 건너뛴다(복사본도 안 만든다) */
+	private List<CiraFieldAccess.TypeField> presetRows(String projectId, String typeId, Set<String> skipKeys) {
+		List<CiraFieldAccess.TypeField> rows = new ArrayList<>();
+		Map<String, CustomField> typeCfs = access.typeFields(tenant(), typeId).stream()
+			.collect(Collectors.toMap(CustomField::id, Function.identity()));
+		Map<String, String> copied = new HashMap<>(); // 원본 id → 이 프로젝트의 복사본 키
+		access.projectCustomFields(tenant(), projectId).stream().filter(cf -> cf.sourceFieldId() != null)
+			.forEach(cf -> copied.putIfAbsent(cf.sourceFieldId(), "cf:" + cf.id()));
+		for (CiraFieldAccess.TypeField tf : access.typeSet(typeId)) {
+			String key = tf.fieldKey();
+			if (skipKeys.contains(key)) {
+				continue;
+			}
+			if (key.startsWith("cf:")) {
+				CustomField src = typeCfs.get(key.substring(3));
+				if (src == null) {
+					continue;
+				}
+				key = copied.computeIfAbsent(src.id(), x -> copyField(src, projectId, null).fieldKey());
+			}
+			rows.add(new CiraFieldAccess.TypeField(key, tf.defaultVisible()));
+		}
+		return rows;
+	}
+
+	/** 공간이 반영한 프리셋 항목 키: "status:이름", "field:원본 키" (V680 APPLIED_PRESET_KEYS) */
+	public List<String> presetKeys(CiraFieldAccess.ProjectType t) {
+		List<String> keys = new ArrayList<>();
+		presetStatuses(t).forEach(st -> keys.add("status:" + st.name()));
+		access.typeSet(t.id()).forEach(f -> keys.add("field:" + f.fieldKey()));
+		return keys;
 	}
 
 	private Field createField(String projectId, String typeId, SaveCustomField req, String createdBy) {
@@ -653,6 +689,7 @@ public class CiraFieldService {
 			throw new IllegalArgumentException("보드 유형은 KANBAN 또는 SCRUM 입니다: " + board);
 		}
 		String statusesJson = cur.statusesJson();
+		boolean changed = !board.equals(cur.boardType());
 		if (req.statuses() != null) {
 			List<PresetStatus> st = req.statuses();
 			if (st.size() < 2 || st.size() > 10) {
@@ -671,7 +708,12 @@ public class CiraFieldService {
 			if (!"TODO".equals(st.get(0).category()) || st.stream().noneMatch(s -> "DONE".equals(s.category()))) {
 				throw new IllegalArgumentException("첫 상태는 할 일(TODO)이고, 완료(DONE) 상태가 하나 이상 있어야 합니다");
 			}
-			statusesJson = writeJson(st.stream().map(s -> new PresetStatus(s.name().trim(), s.category())).toList());
+			List<PresetStatus> clean = st.stream().map(s -> new PresetStatus(s.name().trim(), s.category())).toList();
+			changed |= !clean.equals(presetStatuses(cur));
+			statusesJson = writeJson(clean);
+		}
+		if (changed) {
+			access.bumpPresetVer(id);
 		}
 		access.updateTypeWorkflow(id, board, statusesJson);
 	}

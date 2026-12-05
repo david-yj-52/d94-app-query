@@ -80,6 +80,7 @@ public class IssueService {
 	private final ApplicationEventPublisher eventPublisher;
 	private final CiraFieldService fieldService;
 	private final SpaceGuard spaceGuard;
+	private final tsh.d94.app.server.data.orm.cira.ciraFeatureSpace.SnCiraFeatureSpaceAccess featureSpaceAccess;
 
 	@Transactional
 	public IssueResponse createIssue(String projectId, CreateIssueRequest request) {
@@ -101,7 +102,12 @@ public class IssueService {
 		String spaceId = FeatureRules.COMMON.equals(featureScope) ? null
 			: spaceGuard.resolve(projectId, request.getSpaceId()).getObjId();
 		String featureId = blankToNull(request.getFeatureId());
-		validateFeatureLink(projectId, featureScope, spaceId, featureId);
+		SnCiraIssueModel target = validateFeatureLink(projectId, featureScope, spaceId, featureId);
+		if (request.getSpaceIds() != null && !request.getSpaceIds().isEmpty() && !FeatureRules.COMMON.equals(featureScope)) {
+			throw new IllegalArgumentException("spaceIds 는 공통 Feature 만 가질 수 있습니다");
+		}
+		List<String> joinSpaceIds = request.getSpaceIds() == null ? List.of() : request.getSpaceIds().stream().distinct()
+			.map(sid -> spaceGuard.resolve(projectId, sid).getObjId()).toList(); // 다른 프로젝트 공간이면 404
 		String statusId = resolveStatusId(projectId, spaceId, request.getStatusId());
 		validateAssignee(projectId, request.getAssigneeId());
 
@@ -136,6 +142,10 @@ public class IssueService {
 
 		issueAccess.save(issue);
 		fieldService.applyValues(projectId, spaceId, issue.getObjId(), request.getCustomFields(), true);
+		joinSpaceIds.forEach(sid -> featureSpaceAccess.ensure(projectId, issue.getObjId(), sid, reporter.getObjId()));
+		if (target != null && FeatureRules.joinsCommon(target.getFeatureScope(), spaceId)) {
+			featureSpaceAccess.ensure(projectId, featureId, spaceId, reporter.getObjId());
+		}
 
 		// 자동화 이벤트 발행: 이슈 생성
 		eventPublisher.publishEvent(new IssueCreatedEvent(this, issue.getObjId(), projectId, reporter.getObjId()));
@@ -207,9 +217,12 @@ public class IssueService {
 		if (request.getFeatureId() != null) {
 			String featureId = blankToNull(request.getFeatureId());
 			if (!java.util.Objects.equals(featureId, issue.getFeatureId())) {
-				validateFeatureLink(issue.getProjectId(), issue.getFeatureScope(), issue.getSpaceId(), featureId);
+				SnCiraIssueModel target = validateFeatureLink(issue.getProjectId(), issue.getFeatureScope(), issue.getSpaceId(), featureId);
 				if (featureId != null && featureId.equals(issueId)) {
 					throw new IllegalArgumentException("자기 자신에 연결할 수 없습니다");
+				}
+				if (target != null && FeatureRules.joinsCommon(target.getFeatureScope(), issue.getSpaceId())) {
+					featureSpaceAccess.ensure(issue.getProjectId(), featureId, issue.getSpaceId(), user.getObjId());
 				}
 				recordLog(issueId, "FEATURE_ID", issue.getFeatureId(), featureId, user.getObjId());
 				issue.setFeatureId(featureId);
@@ -408,8 +421,11 @@ public class IssueService {
 		return r;
 	}
 
-	/** 공통 Feature 와 그 아래 단위 Feature, 단독 단위 Feature. taskCount = 직접 연결된 Task·Feature 수 */
-	public record FeatureNode(IssueResponse feature, long taskCount, List<FeatureNode> children) {
+	/**
+	 * 공통 Feature 와 그 아래 단위 Feature, 단독 단위 Feature. taskCount = 직접 연결된 Task·Feature 수.
+	 * spaceIds = 공통 Feature 에 참여하는 작업 공간(팀)들 (V680). 단위 Feature 는 빈 목록(자기 spaceId 하나)
+	 */
+	public record FeatureNode(IssueResponse feature, long taskCount, List<FeatureNode> children, List<String> spaceIds) {
 	}
 
 	/**
@@ -418,8 +434,10 @@ public class IssueService {
 	 */
 	public List<FeatureNode> getFeatureTree(String projectId, String spaceId) {
 		spaceGuard.requireMember(projectId);
+		java.util.Map<String, List<String>> joined = featureSpaceAccess.spacesByFeature(projectId);
 		List<SnCiraIssueModel> all = issueAccess.findFeatures(projectId).stream()
-			.filter(f -> FeatureRules.COMMON.equals(f.getFeatureScope()) || spaceId == null || spaceId.equals(f.getSpaceId()))
+			.filter(f -> spaceId == null || (FeatureRules.COMMON.equals(f.getFeatureScope())
+				? joined.getOrDefault(f.getObjId(), List.of()).contains(spaceId) : spaceId.equals(f.getSpaceId())))
 			.sorted(FeatureRules.commonFirst(SnCiraIssueModel::getFeatureScope,
 				java.util.Comparator.comparing(SnCiraIssueModel::getCreatedAt, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))))
 			.toList();
@@ -430,15 +448,40 @@ public class IssueService {
 			if (FeatureRules.COMMON.equals(f.getFeatureScope())) {
 				List<FeatureNode> units = all.stream()
 					.filter(u -> f.getObjId().equals(u.getFeatureId()))
-					.map(u -> new FeatureNode(mapToResponse(u), issueAccess.countLiveByFeatureId(u.getObjId()), List.of()))
+					.map(u -> new FeatureNode(mapToResponse(u), issueAccess.countLiveByFeatureId(u.getObjId()), List.of(), List.of()))
 					.toList();
-				out.add(new FeatureNode(mapToResponse(f), issueAccess.countLiveByFeatureId(f.getObjId()), units));
+				out.add(new FeatureNode(mapToResponse(f), issueAccess.countLiveByFeatureId(f.getObjId()), units,
+					joined.getOrDefault(f.getObjId(), List.of())));
 			} else if (f.getFeatureId() == null || !commonIds.contains(f.getFeatureId())) {
-				out.add(new FeatureNode(mapToResponse(f), issueAccess.countLiveByFeatureId(f.getObjId()), List.of()));
+				out.add(new FeatureNode(mapToResponse(f), issueAccess.countLiveByFeatureId(f.getObjId()), List.of(), List.of()));
 			}
 		}
 		return out;
 	}
+
+	/**
+	 * 공통 Feature 에 참여하는 작업 공간(팀) 교체 (설계 3.2). 넣거나 빼는 공간마다 그 공간 관리자 또는 프로젝트 ADMIN 이어야 한다
+	 * — 팀 리더는 자기 팀만 붙이고 뗀다. 연결된 Task 가 남은 공간을 빼도 Task 는 그대로(다음 연결 때 다시 참여).
+	 */
+	@Transactional
+	public List<String> replaceFeatureSpaces(String projectId, String featureId, List<String> spaceIds) {
+		spaceGuard.requireMember(projectId);
+		SnCiraIssueModel f = issueAccess.findByIdOptional(featureId)
+			.filter(x -> projectId.equals(x.getProjectId()) && x.getDeletedAt() == null
+				&& FeatureRules.COMMON.equals(x.getFeatureScope()))
+			.orElseThrow(() -> new EntityNotFoundException("이 프로젝트의 공통 Feature 가 아닙니다: " + featureId));
+		Set<String> want = new java.util.LinkedHashSet<>(spaceIds == null ? List.of() : spaceIds);
+		List<String> have = featureSpaceAccess.spaceIds(featureId);
+		List<String> add = want.stream().filter(s -> !have.contains(s)).toList();
+		List<String> remove = have.stream().filter(s -> !want.contains(s)).toList();
+		java.util.stream.Stream.concat(add.stream(), remove.stream())
+			.forEach(sid -> spaceGuard.requireManager(spaceGuard.resolve(projectId, sid)));
+		String userId = spaceGuard.currentUserId();
+		add.forEach(sid -> featureSpaceAccess.ensure(projectId, f.getObjId(), sid, userId));
+		featureSpaceAccess.remove(featureId, remove);
+		return featureSpaceAccess.spaceIds(featureId);
+	}
+
 
 	/** 선택 가능한 이슈 유형 (전역, 이름순) */
 	public List<IssueTypeResponse> getIssueTypes() {
@@ -476,15 +519,16 @@ public class IssueService {
 			.map(t -> FeatureRules.FEATURE_TYPE.equals(t.getTypeNm())).orElse(false);
 	}
 
-	/** featureId 가 가리키는 Feature 를 찾아 FeatureRules 로 검사 */
-	private void validateFeatureLink(String projectId, String scope, String spaceId, String featureId) {
+	/** featureId 가 가리키는 Feature 를 찾아 FeatureRules 로 검사. featureId null 이면 null */
+	private SnCiraIssueModel validateFeatureLink(String projectId, String scope, String spaceId, String featureId) {
 		if (featureId == null) {
-			return;
+			return null;
 		}
 		SnCiraIssueModel target = issueAccess.findByIdOptional(featureId)
 			.filter(f -> projectId.equals(f.getProjectId()) && f.getDeletedAt() == null)
 			.orElseThrow(() -> new IllegalArgumentException("이 프로젝트의 Feature 가 아닙니다: " + featureId));
 		FeatureRules.validateLink(scope, spaceId, target.getFeatureScope(), target.getSpaceId());
+		return target;
 	}
 
 	private static String blankToNull(String s) {
