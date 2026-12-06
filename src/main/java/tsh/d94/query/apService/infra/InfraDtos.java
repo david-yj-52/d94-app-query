@@ -36,6 +36,11 @@ public final class InfraDtos {
 		String commandLine) {
 	}
 
+	/** SN_INFRA_EVENT 한 행. eventType: ONLINE|OFFLINE_LWT|OFFLINE_TIMEOUT|REBOOT|MODULE_ERROR|MODULE_RECOVERED */
+	public record Event(Long id, Long nodeId, String eventType, String moduleName, String detailJson,
+		OffsetDateTime occurredAt) {
+	}
+
 	/** 목록 카드: 스펙 + 최신 메트릭 + 계산 값 */
 	public record NodeSummary(Node node, Metric latest, boolean online, Integer memFreeMb, Integer gpuMemFreeMb) {
 	}

@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import lombok.RequiredArgsConstructor;
+import tsh.d94.app.server.apService.infra.InfraDtos.Event;
 import tsh.d94.app.server.apService.infra.InfraDtos.IngestRequest;
 import tsh.d94.app.server.apService.infra.InfraDtos.Metric;
 import tsh.d94.app.server.apService.infra.InfraDtos.Node;
@@ -50,6 +51,12 @@ public class InfraController {
 	public ApiResponse<List<Metric>> metrics(@PathVariable String nodeKey,
 		@RequestParam(required = false) String range) {
 		return ApiResponse.ok(service.series(nodeKey, range));
+	}
+
+	@GetMapping("/nodes/{nodeKey}/events")
+	public ApiResponse<List<Event>> events(@PathVariable String nodeKey,
+		@RequestParam(required = false) Integer limit) {
+		return ApiResponse.ok(service.events(nodeKey, limit));
 	}
 
 	@PreAuthorize(ADMIN)
@@ -94,6 +101,14 @@ public class InfraController {
 	@PostMapping("/ingest/{nodeKey}")
 	public ApiResponse<Void> ingest(@PathVariable String nodeKey, @RequestBody IngestRequest req) {
 		service.ingest(nodeKey, req);
+		return ApiResponse.noContent();
+	}
+
+	/** MQTT 브리지가 LWT "offline" 을 받았을 때 */
+	@PreAuthorize(ADMIN)
+	@PostMapping("/ingest/{nodeKey}/offline")
+	public ApiResponse<Void> offline(@PathVariable String nodeKey) {
+		service.offline(nodeKey);
 		return ApiResponse.noContent();
 	}
 }

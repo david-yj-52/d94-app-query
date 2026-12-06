@@ -2,6 +2,7 @@ package tsh.d94.app.server.apService.infra;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -12,8 +13,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import tsh.d94.app.server.apService.infra.InfraDtos.Event;
 import tsh.d94.app.server.apService.infra.InfraDtos.IngestRequest;
 import tsh.d94.app.server.apService.infra.InfraDtos.Metric;
 import tsh.d94.app.server.apService.infra.InfraDtos.Node;
@@ -21,6 +28,7 @@ import tsh.d94.app.server.apService.infra.InfraDtos.NodeDetail;
 import tsh.d94.app.server.apService.infra.InfraDtos.NodeSummary;
 import tsh.d94.app.server.apService.infra.InfraDtos.Proc;
 import tsh.d94.app.server.apService.infra.InfraDtos.Svc;
+import tsh.d94.app.server.data.orm.infra.infraEvent.SnInfraEventAccess;
 import tsh.d94.app.server.data.orm.infra.infraMetric.SnInfraMetricAccess;
 import tsh.d94.app.server.data.orm.infra.infraNode.SnInfraNodeAccess;
 import tsh.d94.lib.core.data.orm.common.tenant.TenantContext;
@@ -36,6 +44,7 @@ public class InfraService {
 
 	static final Duration ONLINE_WINDOW = Duration.ofMinutes(3);
 	static final int RETENTION_DAYS = 7;
+	static final int EVENT_RETENTION_DAYS = 180;
 	private static final int MAX_PROCESSES = 60; // ponytail: 에이전트는 상위 15 + 컨테이너 전부, 폭주 방어용 상한
 	private static final int MAX_EXTRA_CHARS = 8000;
 
@@ -54,6 +63,8 @@ public class InfraService {
 
 	private final SnInfraNodeAccess nodes;
 	private final SnInfraMetricAccess metrics;
+	private final SnInfraEventAccess events;
+	private final ObjectMapper om;
 
 	public List<NodeSummary> list() {
 		return nodes.list(TenantContext.get()).stream().map(this::summary).toList();
@@ -72,6 +83,11 @@ public class InfraService {
 			throw bad("range 는 1h·6h·24h·7d 중 하나입니다.");
 		}
 		return metrics.series(node(nodeKey).id(), r[0], r[1]);
+	}
+
+	/** 단절·리셋·부품 이상 타임라인, 최신순 */
+	public List<Event> events(String nodeKey, Integer limit) {
+		return events.recent(node(nodeKey).id(), limit == null ? 100 : Math.max(1, Math.min(limit, 500)));
 	}
 
 	@Transactional
@@ -145,6 +161,12 @@ public class InfraService {
 		if (extra != null && extra.length() > MAX_EXTRA_CHARS) {
 			throw bad("extra 가 너무 큽니다.");
 		}
+		Metric prev = metrics.latest(n.id()).orElse(null);
+		for (Event e : transitions(events.lastType(n.id()), n.lastSeenAt() == null,
+			prev == null ? null : prev.uptimeSec(), prev == null ? null : parse(prev.extraJson()),
+			req.uptimeSec(), req.extra())) {
+			events.insert(n.id(), e);
+		}
 		long snapshotId = metrics.insert(n.id(), req, extra);
 		List<Proc> procs = req.processes() == null ? List.of() : req.processes().stream()
 			.filter(p -> p.procName() != null && !p.procName().isBlank())
@@ -157,18 +179,104 @@ public class InfraService {
 		nodes.touch(n.id(), req.specs());
 	}
 
-	/** 매일 04:10 서버 시각, 7일 지난 원시 스냅샷 삭제 */
+	/** MQTT LWT(브로커가 대신 보낸 "offline"). 이미 꺼짐이면 무시 — 브리지 재시작 때 retained 가 다시 와도 중복 없음 */
+	@Transactional
+	public void offline(String nodeKey) {
+		Node n = node(nodeKey);
+		if (!isOffline(events.lastType(n.id()))) {
+			events.insert(n.id(), new Event(null, null, "OFFLINE_LWT", null, null, null));
+		}
+	}
+
+	/** 30초마다: 보고가 ONLINE_WINDOW 넘게 끊긴 노드에 OFFLINE_TIMEOUT (tenant 무관 SQL 한 번) */
+	@Scheduled(fixedDelay = 30_000, initialDelay = 60_000)
+	public void markTimeouts() {
+		int n = events.insertTimeouts(ONLINE_WINDOW.toSeconds());
+		if (n > 0) {
+			log.info("[infra] {} node(s) went offline (no report for {})", n, ONLINE_WINDOW);
+		}
+	}
+
+	/** 매일 04:10 서버 시각, 7일 지난 원시 스냅샷·180일 지난 이벤트 삭제 */
 	@Scheduled(cron = "0 10 4 * * *")
 	public void purge() {
 		int n = metrics.purgeOlderThanDays(RETENTION_DAYS);
-		log.info("[infra] purged {} metric snapshots older than {} days", n, RETENTION_DAYS);
+		int e = events.purgeOlderThanDays(EVENT_RETENTION_DAYS);
+		log.info("[infra] purged {} metric snapshots older than {} days, {} events older than {} days", n,
+			RETENTION_DAYS, e, EVENT_RETENTION_DAYS);
+	}
+
+	/**
+	 * 직전 상태 → 이번 적재로 남길 이벤트. 정상 주기 데이터는 아무것도 안 만든다.
+	 * - ONLINE: 처음 보고했거나 마지막 이벤트가 OFFLINE_*
+	 * - REBOOT: uptime 이 줄었을 때만(rst 는 부팅 내내 같은 값이라 판단에 쓰지 않고 기록만 — extra.reset_reason)
+	 * - MODULE_ERROR / MODULE_RECOVERED: extra.modules.{이름}.ok 가 바뀔 때, 직전에 있던 모듈이 사라지면 ERROR.
+	 *   ok 가 없으면 정상으로 본다. modules 를 안 보내는 노드(에이전트·옛 펌웨어)는 비교하지 않는다.
+	 */
+	static List<Event> transitions(String lastType, boolean firstSeen, Long prevUptime, JsonNode prevExtra,
+		Long uptime, JsonNode extra) {
+		List<Event> out = new ArrayList<>();
+		if (firstSeen || isOffline(lastType)) {
+			out.add(event("ONLINE", null, null));
+		}
+		if (prevUptime != null && uptime != null && uptime < prevUptime) {
+			ObjectNode d = JsonNodeFactory.instance.objectNode().put("prevUptimeSec", prevUptime).put("uptimeSec", uptime);
+			if (extra != null && extra.hasNonNull("reset_reason")) {
+				d.set("resetReason", extra.get("reset_reason"));
+			}
+			out.add(event("REBOOT", null, d.toString()));
+		}
+		JsonNode now = extra == null ? null : extra.get("modules");
+		if (now == null || !now.isObject()) {
+			return out;
+		}
+		JsonNode before = prevExtra == null ? null : prevExtra.get("modules");
+		boolean hadModules = before != null && before.isObject();
+		if (hadModules) {
+			before.fieldNames().forEachRemaining(name -> {
+				if (!now.has(name) && moduleOk(before.get(name))) {
+					out.add(event("MODULE_ERROR", name, "{\"missing\":true}"));
+				}
+			});
+		}
+		// ponytail: 직전에 없던 모듈은 정상이었다고 친다 — 사라졌다 돌아온 모듈의 RECOVERED 는 안 남는다
+		now.fields().forEachRemaining(m -> {
+			boolean was = !hadModules || !before.has(m.getKey()) || moduleOk(before.get(m.getKey()));
+			boolean ok = moduleOk(m.getValue());
+			if (was != ok) {
+				out.add(event(ok ? "MODULE_RECOVERED" : "MODULE_ERROR", m.getKey(), m.getValue().toString()));
+			}
+		});
+		return out;
+	}
+
+	static boolean isOffline(String eventType) {
+		return eventType != null && eventType.startsWith("OFFLINE");
+	}
+
+	private static boolean moduleOk(JsonNode m) {
+		return m == null || m.path("ok").asBoolean(true);
+	}
+
+	private static Event event(String type, String module, String detail) {
+		return new Event(null, null, type, cut(module, 100), detail, null);
+	}
+
+	private JsonNode parse(String json) {
+		try {
+			return json == null ? null : om.readTree(json);
+		} catch (Exception e) {
+			return null; // 옛 스냅샷이 깨져 있어도 적재는 막지 않는다
+		}
 	}
 
 	// ---------------------------------------------------------------- 내부
 
 	NodeSummary summary(Node n) {
 		Metric m = metrics.latest(n.id()).orElse(null);
-		return new NodeSummary(n, m, isOnline(n.lastSeenAt(), OffsetDateTime.now()), memFree(n, m), gpuFree(n, m));
+		// ponytail: 노드마다 이벤트 1쿼리(N+1) — 노드 수십 대까지는 문제없음
+		boolean online = isOnline(n.lastSeenAt(), OffsetDateTime.now()) && !isOffline(events.lastType(n.id()));
+		return new NodeSummary(n, m, online, memFree(n, m), gpuFree(n, m));
 	}
 
 	static boolean isOnline(OffsetDateTime lastSeen, OffsetDateTime now) {
