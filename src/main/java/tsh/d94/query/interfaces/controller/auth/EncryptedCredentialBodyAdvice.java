@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import tsh.d94.app.server.apService.auth.CredentialCryptoService;
+import tsh.d94.app.server.interfaces.controller.oauth.SocialAuthController;
 import tsh.d94.app.server.apService.auth.CredentialInvalidException;
 import tsh.d94.app.server.apService.auth.dto.EncryptedCredential;
 import tsh.d94.lib.core.apService.auth.dto.LoginRequest;
@@ -39,15 +40,13 @@ public class EncryptedCredentialBodyAdvice extends RequestBodyAdviceAdapter {
 	@Override
 	public boolean supports(MethodParameter methodParameter, Type targetType,
 		Class<? extends HttpMessageConverter<?>> converterType) {
-		return targetType == LoginRequest.class || targetType == RegisterRequest.class;
+		return purpose(targetType) != null;
 	}
 
 	@Override
 	public HttpInputMessage beforeBodyRead(HttpInputMessage inputMessage, MethodParameter parameter,
 		Type targetType, Class<? extends HttpMessageConverter<?>> converterType) throws IOException {
-		String purpose = targetType == LoginRequest.class
-			? CredentialCryptoService.PURPOSE_LOGIN
-			: CredentialCryptoService.PURPOSE_REGISTER;
+		String purpose = purpose(targetType);
 		byte[] body = inputMessage.getBody().readAllBytes();
 
 		JsonNode root;
@@ -83,5 +82,16 @@ public class EncryptedCredentialBodyAdvice extends RequestBodyAdviceAdapter {
 				return headers;
 			}
 		};
+	}
+
+	/** 비밀번호를 싣는 본문 → 봉투 용도. 해당 없으면 null */
+	private static String purpose(Type targetType) {
+		if (targetType == LoginRequest.class || targetType == SocialAuthController.LinkConfirmRequest.class) {
+			return CredentialCryptoService.PURPOSE_LOGIN;
+		}
+		if (targetType == RegisterRequest.class || targetType == SocialAuthController.SetPasswordRequest.class) {
+			return CredentialCryptoService.PURPOSE_REGISTER;
+		}
+		return null;
 	}
 }

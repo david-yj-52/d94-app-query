@@ -11,6 +11,9 @@ public class ApTableName {
 	public static final String ST_ORG_WRKR_REL = "ST_ORG_WRKR_REL";
 	public static final String SN_SETTING = "SN_SETTING";
 	public static final String SN_API_TOKEN = "SN_API_TOKEN";
+	public static final String GS_USER_OAUTH = "GS_USER_OAUTH";
+	public static final String SN_OAUTH_CLIENT = "SN_OAUTH_CLIENT";
+	public static final String SN_OAUTH_CODE = "SN_OAUTH_CODE";
 	public static final String SN_CIRA_PROJECT = "SN_CIRA_PROJECT";
 	public static final String SN_CIRA_SPACE = "SN_CIRA_SPACE";
 	public static final String SN_CIRA_PROJECT_MEMBER = "SN_CIRA_PROJECT_MEMBER";

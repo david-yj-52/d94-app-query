@@ -20,6 +20,9 @@ application:
       secret-key: dGVzdC1vbmx5LWp3dC1zZWNyZXQta2V5LWZvci1kOTQtcXVlcnktaW50ZWdyYXRpb24tdGVzdHM=
     credential:
       allow-plaintext: true
+  # OAuth 통합 테스트용 (OAuthIT)
+  oauth:
+    bridge-secret: test-only-bridge-secret
 
 logging:
   level:
