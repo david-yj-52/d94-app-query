@@ -8,6 +8,7 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -90,6 +91,40 @@ class InfraFlowIT {
 		TestContexts.login("other@x", "OTHER-" + System.nanoTime());
 		assertThat(service.list()).isEmpty();
 		assertThatThrownBy(() -> service.detail(key)).isInstanceOf(ResponseStatusException.class);
+	}
+
+	@Autowired JdbcTemplate jdbc;
+
+	/** 첫 보고 ONLINE → LWT 로 꺼짐(중복 무시) → 재보고 ONLINE·REBOOT → 끊김 타임아웃 → 모듈 이상 */
+	@Test
+	void eventTimeline() throws Exception {
+		TestContexts.login(CiraFixtures.uniqueEmail("infraev"), "T-" + System.nanoTime());
+		String key = "esp32-ev-" + (System.nanoTime() % 100000);
+		IngestRequest up100 = new IngestRequest("ESP", "MCU", "HOME_LAN", null, null, null, null, null, null, null, null,
+			null, null, null, 100L, om.readTree("{\"modules\":{\"pump1\":{\"ok\":true}}}"), null);
+
+		service.ingest(key, up100);
+		assertThat(service.list()).filteredOn(n -> n.node().nodeKey().equals(key)).first()
+			.satisfies(n -> assertThat(n.online()).isTrue());
+
+		service.offline(key);
+		service.offline(key); // retained 재전달
+		assertThat(service.list()).filteredOn(n -> n.node().nodeKey().equals(key)).first()
+			.satisfies(n -> assertThat(n.online()).isFalse()); // 3분 창 안이어도 LWT 면 꺼짐
+
+		service.ingest(key, new IngestRequest(null, null, null, null, null, null, null, null, null, null, null, null,
+			null, null, 3L, om.readTree("{\"reset_reason\":1,\"modules\":{\"pump1\":{\"ok\":false}}}"), null));
+
+		// 마지막 보고를 5분 전으로 → 타임아웃 1건(두 번 돌려도 1건)
+		jdbc.update("UPDATE SN_INFRA_NODE SET LAST_SEEN_AT=now() - interval '5 minutes' WHERE NODE_KEY=?", key);
+		jdbc.update("UPDATE SN_INFRA_EVENT SET OCCURRED_AT=OCCURRED_AT - interval '5 minutes' WHERE NODE_ID IN "
+			+ "(SELECT ID FROM SN_INFRA_NODE WHERE NODE_KEY=?)", key);
+		service.markTimeouts();
+		service.markTimeouts();
+
+		assertThat(service.events(key, null)).extracting(InfraDtos.Event::eventType)
+			.containsExactly("OFFLINE_TIMEOUT", "MODULE_ERROR", "REBOOT", "ONLINE", "OFFLINE_LWT", "ONLINE");
+		assertThatThrownBy(() -> service.offline("no-such-node")).isInstanceOf(ResponseStatusException.class);
 	}
 
 	@Test
