@@ -48,6 +48,7 @@ class OAuthIT {
 	@Autowired JdbcTemplate jdbc;
 	@Autowired ObjectMapper om;
 	@MockitoBean RefreshTokenService refreshTokens; // 테스트에 Redis 가 없다
+	@MockitoBean GoogleIdTokenService googleIdTokens; // Google 서명 검증은 GoogleIdTokenServiceTest
 
 	@AfterEach
 	void clear() {
@@ -215,6 +216,23 @@ class OAuthIT {
 		// 비밀번호 설정 후에는 소셜 해제 가능
 		social.setPassword(newEmail, "newpass123");
 		assertThat(social.removeLink(newEmail, "GITHUB").links()).isEmpty();
+	}
+
+	@Test
+	void mobileGoogleIdTokenUsesSameSocialLogin() throws Exception {
+		String email = CiraFixtures.uniqueEmail("gm");
+		org.mockito.Mockito.when(googleIdTokens.verify("good"))
+			.thenReturn(new SocialAuthService.Profile("GOOGLE", "g-" + email, email, true, "Mobile", null));
+		org.mockito.Mockito.when(googleIdTokens.verify("bad"))
+			.thenThrow(new OAuthException(401, "OAUTH_GOOGLE_INVALID", "x"));
+
+		// 브리지 서명 없이도 통과 (permitAll + ID 토큰 검증), 모바일은 본문 refreshToken 을 저장한다
+		mvc.perform(post("/api/v1/auth/oauth/google").contentType(MediaType.APPLICATION_JSON).content("{\"idToken\":\"good\"}"))
+			.andExpect(status().isOk()).andExpect(jsonPath("$.data.accessToken").isNotEmpty())
+			.andExpect(jsonPath("$.data.refreshToken").isNotEmpty());
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM GS_USER WHERE EMAIL=?", Integer.class, email)).isEqualTo(1);
+		mvc.perform(post("/api/v1/auth/oauth/google").contentType(MediaType.APPLICATION_JSON).content("{\"idToken\":\"bad\"}"))
+			.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("OAUTH_GOOGLE_INVALID"));
 	}
 
 	@Autowired SocialAuthService social;
