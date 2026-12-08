@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import lombok.RequiredArgsConstructor;
+import tsh.d94.app.server.apService.oauth.GoogleIdTokenService;
 import tsh.d94.app.server.apService.oauth.OAuthException;
 import tsh.d94.app.server.apService.oauth.SocialAuthService;
 import tsh.d94.app.server.apService.oauth.SocialAuthService.Links;
@@ -20,7 +21,7 @@ import tsh.d94.lib.core.interfaces.rest.ApiResponse;
 
 /**
  * 소셜 로그인 · 계정 연계.
- * /api/v1/auth/oauth/** 는 lib-core permitAll — 대신 브리지 HMAC(login) 또는 linkToken+비밀번호(link-confirm)로 보호.
+ * /api/v1/auth/oauth/** 는 lib-core permitAll — 대신 브리지 HMAC(login)·Google ID 토큰 서명(google) 또는 linkToken+비밀번호(link-confirm)로 보호.
  * /api/v1/account/** 는 JWT 로그인 필요 (API 토큰 범위 밖).
  */
 @RestController
@@ -31,6 +32,10 @@ public class SocialAuthController {
 	static final String SIG = "X-OAuth-Bridge-Signature";
 
 	private final SocialAuthService service;
+	private final GoogleIdTokenService google;
+
+	public record GoogleLoginRequest(String idToken) {
+	}
 
 	/** 본문 {enc} 는 EncryptedCredentialBodyAdvice 가 풀어 준다 (purpose=login) */
 	public record LinkConfirmRequest(String linkToken, String password) {
@@ -44,6 +49,12 @@ public class SocialAuthController {
 	public ApiResponse<LoginResponse> login(@RequestHeader(value = TS, required = false) String ts,
 		@RequestHeader(value = SIG, required = false) String sig, @RequestBody String body) {
 		return ApiResponse.ok(service.login(service.verifyBridge(ts, sig, body)));
+	}
+
+	/** 모바일 앱: 네이티브 Google 로그인의 ID 토큰. 응답은 웹 브리지와 같다 (refreshToken 본문 포함, 409 OAUTH_LINK_REQUIRED 동일) */
+	@PostMapping("/api/v1/auth/oauth/google")
+	public ApiResponse<LoginResponse> google(@RequestBody GoogleLoginRequest r) {
+		return ApiResponse.ok(service.login(google.verify(r.idToken())));
 	}
 
 	@PostMapping("/api/v1/auth/oauth/link-confirm")

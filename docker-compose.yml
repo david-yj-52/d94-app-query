@@ -29,6 +29,7 @@ services:
 
       # 소셜 로그인 브리지 (d94-web 과 같은 값) · OAuth 토큰 즉시 반영용 UMD allowlist Redis (AP-02, d94-umd-local 과 같은 값)
       OAUTH_BRIDGE_SECRET: ${OAUTH_BRIDGE_SECRET:-}
+      OAUTH_GOOGLE_CLIENT_IDS: ${OAUTH_GOOGLE_CLIENT_IDS:-}
       UMD_REDIS_HOST: ${UMD_REDIS_HOST:-}
       UMD_REDIS_PORT: ${UMD_REDIS_PORT:-6379}
       UMD_REDIS_PASSWORD: ${UMD_REDIS_PASSWORD:-}
